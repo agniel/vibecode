@@ -46,7 +46,7 @@ const PROMPT = "This is a photo of a player's hand in a card game played with on
   + "carefully and count each physical card exactly once. Tell hearts from diamonds and spades from clubs by pip shape, not colour alone. "
   + "No card can appear twice. If cards lying face-up on a table are also visible, report only the held hand and mention the others in notes. "
   + "Mark a card confident=false if you had to guess any part of it. Also report which card is at the far left end of the fan as the player holds it; "
-  + "if the photo is rotated, use the fan's own left end. Answer with the report_hand tool.";
+  + "if the photo is rotated, use the fan's own left end. You must answer by calling the report_hand tool, with no other text.";
 
 export default {
   async fetch(req, env) {
@@ -87,7 +87,9 @@ export default {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
-        model, max_tokens: 1024, tools: [TOOL], tool_choice: { type: "tool", name: "report_hand" },
+        // tool_choice "auto": current models reject a forced tool ("tool"/"any"), so the prompt
+        // asks for the tool and a JSON-in-text reply is accepted as a fallback.
+        model, max_tokens: 4096, tools: [TOOL], tool_choice: { type: "auto" },
         messages: [{ role: "user", content: [
           { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
           { type: "text", text: PROMPT }
@@ -97,8 +99,11 @@ export default {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return reply(502, { error: "Anthropic API error: " + ((j.error && j.error.message) || ("HTTP " + r.status)) });
     const use = (j.content || []).find(b => b.type === "tool_use");
-    if (!use) return reply(502, { error: "The model didn't return a hand. Try a clearer photo." });
-    return reply(200, use.input);
+    if (use) return reply(200, use.input);
+    const text = (j.content || []).filter(b => b.type === "text").map(b => b.text).join("\n");
+    const m = text.match(/\{[\s\S]*\}/);
+    if (m) { try { const o = JSON.parse(m[0]); if (Array.isArray(o.cards)) return reply(200, o); } catch {} }
+    return reply(502, { error: "The model didn't return a hand. Try a closer, clearer photo." });
   }
 };
 
