@@ -247,6 +247,10 @@ h1 span {
 .card.cyan .tag { background: rgba(0,229,255,.07); color: rgba(0,229,255,.68); border-color: rgba(0,229,255,.16); }
 .card.cyan .card-btn { background: rgba(0,229,255,.12); color: var(--cyan); border-color: rgba(0,229,255,.30); }
 .card.cyan .card-btn:hover { background: rgba(0,229,255,.22); }
+/* a tile with more than one link: the buttons are the links, not the whole card */
+.card.split { cursor: default; }
+.card-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.card-btns .card-btn { margin-top: 0; text-decoration: none; cursor: pointer; }
 .card.cyan .card-credit { color: rgba(0,229,255,.55); }
 .card-credit { font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: .06em; color: rgba(255,92,122,.55); margin: -6px 0 14px; }
 
@@ -388,25 +392,32 @@ footer {
         Launch Tool
       </div>
     </a>
-    <!-- Oh Hell Scoring (Matt Glassman) - external app -->
-    <a class="card cyan" href="https://oh-hell-family.pages.dev/" target="_blank" rel="noopener">
+    <!-- Oh Hell Scoring (Matt Glassman) - two external apps, so the buttons are the links -->
+    <div class="card cyan split">
       <div class="card-eyebrow">Tool 06 &middot; Card Games</div>
       <div class="card-title">Oh Hell &middot; <span>Scoring</span></div>
       <div class="card-credit">BY MATT GLASSMAN &middot; HOSTED ON CLOUDFLARE PAGES</div>
       <p class="card-desc">
-        The group&rsquo;s scorekeeper for live games at the table. Enter bids and tricks as each hand is
-        played and it keeps the running score. Opens Matt&rsquo;s app in a new tab.
+        Scorekeepers for live games at the table. Enter bids and tricks as each hand is played and they
+        keep the running score. Home Games is open to anyone; the Vienna Oh Hell Club scoreboard is
+        password-protected. Both open in a new tab.
       </p>
       <div class="card-tags">
         <span class="tag">Scorekeeping</span>
         <span class="tag">Live Games</span>
         <span class="tag">External App</span>
       </div>
-      <div class="card-btn">
-        <svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
-        Open App
+      <div class="card-btns">
+        <a class="card-btn" href="https://oh-hell-family.pages.dev/" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+          Home Games
+        </a>
+        <a class="card-btn" href="https://oh-hell-bcy.pages.dev/" target="_blank" rel="noopener" title="Password required">
+          <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          Vienna Oh Hell Club
+        </a>
       </div>
-    </a>
+    </div>
 
   </div>
 
