@@ -30,9 +30,14 @@ const TOOL = {
         suit: { type: "string", enum: ["spades","hearts","diamonds","clubs"] },
         confident: { type: "boolean", description: "false if the index was partly hidden, blurred or ambiguous" }
       }, required: ["rank","suit","confident"] } },
+      leftmost: { type: "object", description: "The card at the far left of the fan, as the player holds it (left side of the photo). It must also appear in cards.",
+        properties: {
+          rank: { type: "string", enum: ["2","3","4","5","6","7","8","9","10","J","Q","K","A"] },
+          suit: { type: "string", enum: ["spades","hearts","diamonds","clubs"] }
+        }, required: ["rank","suit"] },
       notes: { type: "string", description: "Brief note on anything ambiguous: overlapping cards, glare, cards that might be on the table rather than in hand. Empty if none." }
     },
-    required: ["cards","notes"]
+    required: ["cards","leftmost","notes"]
   }
 };
 
@@ -40,7 +45,8 @@ const PROMPT = "This is a photo of a player's hand in a card game played with on
   + "Identify every card in the hand. In a fanned hand most cards show only their corner index (rank and suit pip), so read each corner "
   + "carefully and count each physical card exactly once. Tell hearts from diamonds and spades from clubs by pip shape, not colour alone. "
   + "No card can appear twice. If cards lying face-up on a table are also visible, report only the held hand and mention the others in notes. "
-  + "Mark a card confident=false if you had to guess any part of it. Answer with the report_hand tool.";
+  + "Mark a card confident=false if you had to guess any part of it. Also report which card is at the far left end of the fan as the player holds it; "
+  + "if the photo is rotated, use the fan's own left end. Answer with the report_hand tool.";
 
 export default {
   async fetch(req, env) {
