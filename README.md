@@ -13,6 +13,7 @@ Interactive analysis tools, each one a single self-contained HTML file.
 | Oh Hell · Bid Calculator | [`ohhell.html`](https://agniel.github.io/vibecode/ohhell.html) | Monte Carlo bid solver under Vienna scoring with a hooked dealer, pricing each bid against the table mean. The default tab is Matt Glassman's version, where neural networks play out the simulated deals. The **Classic calculator** tab ([`ohhell-classic.html`](https://agniel.github.io/vibecode/ohhell-classic.html)) is the original, also with the Photo button. A third tab shows **Void odds**. The Photo button on the default tab reads your hand from a picture and sets trump from the leftmost card. |
 | Playlist Analytics | [`playlists.html`](https://agniel.github.io/vibecode/playlists.html) | Spotify playlist dashboard with a play-through timeline, artist and track-length breakdowns, and mix-flow checks. Takes an Exportify CSV or a Spotify sign-in. |
 | Oh Hell · Play the Bots | [`ohhell-play.html`](https://agniel.github.io/vibecode/ohhell-play.html) | Full games against 3–5 bots, with hand review and per-card mistake reports. By Matt Glassman, built on the calculator's engine. |
+| Oh Hell · Scoring | [oh-hell-family.pages.dev](https://oh-hell-family.pages.dev/) | Matt Glassman's scorekeeper for live games, hosted on Cloudflare Pages. The landing page links to it; it isn't part of this repo. |
 
 `index.html` is the landing page that links them all.
 
