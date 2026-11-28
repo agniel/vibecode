@@ -2,6 +2,9 @@
   ohhell-photo - Cloudflare Worker relay for the Oh Hell bid calculator's Photo button.
   Copyright (C) 2026  Jim Agniel.  GNU GPL v3 or later (see ../LICENSE).
 
+  Two modes per photo: "locate" finds the held hand in the whole-table shot,
+  then "read" reads the cards from a full-resolution crop the page makes.
+
   Holds the Anthropic API key so the page never sees it. It is NOT a general
   proxy: the prompt, tool, model list and token limit are fixed here, and the
   browser can only send an image and pick between two models.
@@ -9,7 +12,7 @@
   Settings (Cloudflare dashboard -> Worker -> Settings -> Variables and Secrets):
     ANTHROPIC_API_KEY  secret  your Anthropic key
     ACCESS_CODE        secret  the group password typed into the page
-    DAILY_LIMIT        text    optional, photos allowed per UTC day (default 200)
+    DAILY_LIMIT        text    optional, requests per UTC day, 2 per photo (default 200)
     ALLOWED_ORIGINS    text    optional, comma-separated (default https://agniel.github.io)
   Binding (Settings -> Bindings -> KV namespace):
     USAGE              KV namespace used for the daily counter (optional but recommended;
@@ -41,6 +44,27 @@ const TOOL = {
   }
 };
 
+// Step 1 ("locate"): find the camera holder's hand in a downscaled whole-table photo,
+// so the page can crop that region from the full-resolution original for step 2.
+const LOCATE_TOOL = {
+  name: "locate_hand",
+  description: "Give the bounding box of the fan of cards held by the person taking the photo.",
+  input_schema: {
+    type: "object",
+    properties: {
+      found: { type: "boolean" },
+      box: { type: "object", description: "Fractions of image width (x) and height (y), 0 = left/top, 1 = right/bottom.",
+        properties: { x0: { type: "number" }, y0: { type: "number" }, x1: { type: "number" }, y1: { type: "number" } },
+        required: ["x0","y0","x1","y1"] }
+    },
+    required: ["found"]
+  }
+};
+const LOCATE_PROMPT = "This photo was taken at a card table by a player holding their own hand of cards up to the camera, usually near the bottom "
+  + "of the frame and closer than everything else. Find that held fan of cards (not cards lying on the table, not other players' cards) and give a "
+  + "tight bounding box around all of it as fractions of the image width and height. If no held hand is visible, set found=false. "
+  + "You must answer by calling the locate_hand tool, with no other text.";
+
 const PROMPT = "This is a photo of a player's hand in a card game played with one standard 52-card deck (no jokers). "
   + "Identify every card in the hand. In a fanned hand most cards show only their corner index (rank and suit pip), so read each corner "
   + "carefully and count each physical card exactly once. Tell hearts from diamonds and spades from clubs by pip shape, not colour alone. "
@@ -71,11 +95,12 @@ export default {
     try { body = await req.json(); } catch { return reply(400, { error: "Bad request." }); }
     const image = typeof body.image === "string" ? body.image : "";
     const model = MODELS.includes(body.model) ? body.model : MODELS[0];
+    const locate = body.mode === "locate";
     if (!image || image.length > MAX_IMAGE_B64 || !/^[A-Za-z0-9+/=]+$/.test(image.slice(0, 200)))
       return reply(400, { error: "Missing or oversized image." });
 
     // Daily cap. KV is eventually consistent, so this is approximate - fine for a spend guard.
-    if (env.USAGE) {
+    if (env.USAGE) {                      // counts requests: a photo is two (locate + read)
       const day = "n:" + new Date().toISOString().slice(0, 10);
       const used = parseInt(await env.USAGE.get(day) || "0", 10);
       const limit = parseInt(env.DAILY_LIMIT || "200", 10);
@@ -89,10 +114,10 @@ export default {
       body: JSON.stringify({
         // tool_choice "auto": current models reject a forced tool ("tool"/"any"), so the prompt
         // asks for the tool and a JSON-in-text reply is accepted as a fallback.
-        model, max_tokens: 4096, tools: [TOOL], tool_choice: { type: "auto" },
+        model, max_tokens: 4096, tools: [locate ? LOCATE_TOOL : TOOL], tool_choice: { type: "auto" },
         messages: [{ role: "user", content: [
           { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
-          { type: "text", text: PROMPT }
+          { type: "text", text: locate ? LOCATE_PROMPT : PROMPT }
         ]}]
       })
     });
@@ -102,7 +127,8 @@ export default {
     if (use) return reply(200, use.input);
     const text = (j.content || []).filter(b => b.type === "text").map(b => b.text).join("\n");
     const m = text.match(/\{[\s\S]*\}/);
-    if (m) { try { const o = JSON.parse(m[0]); if (Array.isArray(o.cards)) return reply(200, o); } catch {} }
+    if (m) { try { const o = JSON.parse(m[0]); if (locate ? typeof o.found === "boolean" : Array.isArray(o.cards)) return reply(200, o); } catch {} }
+    if (locate) return reply(200, { found: false });
     return reply(502, { error: "The model didn't return a hand. Try a closer, clearer photo." });
   }
 };

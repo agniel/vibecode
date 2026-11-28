@@ -286,6 +286,7 @@ footer {
 /* photo -> hand */
 .photo { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 14px; }
 .photo-grid { display: grid; grid-template-columns: minmax(0, 220px) 1fr; gap: 16px; align-items: start; }
+.photo-grid { overflow: hidden; }
 .photo-grid img { width: 100%; border: 1px solid var(--border); border-radius: 3px; display: block; }
 .photo-cfg { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin-bottom: 12px; }
 .photo-cfg label { display: flex; flex-direction: column; gap: 4px; }
@@ -354,7 +355,13 @@ footer {
         The password is remembered in this browser. Fan the cards so every corner index shows,
         with your trumps sorted to the left end: the leftmost card's suit sets trump.</div>
       <div class="photo-grid">
-        <img id="photoPreview" alt="Photo of your hand" hidden>
+        <div>
+          <div style="position:relative">
+            <img id="photoPreview" alt="Photo of the table" hidden>
+            <div id="photoBox" hidden style="position:absolute;border:2px solid #ffc857;border-radius:2px;box-shadow:0 0 0 9999px rgba(0,0,0,.25);pointer-events:none"></div>
+          </div>
+          <img id="photoCrop" alt="The area read as your hand" hidden style="margin-top:8px">
+        </div>
         <div>
           <div class="photo-status" id="photoStatus">Choose a photo to read.</div>
           <div class="photo-read" id="photoRead"></div>
@@ -1298,31 +1305,51 @@ refresh();
   $("photoClose").addEventListener("click", () => { panel.hidden = true; });
   $("deck").addEventListener("click", e => { const b = e.target.closest(".ct"); if (b) b.classList.remove("unsure"); });
 
-  // Downscale to <=1568px on the long edge (the API's useful maximum) and re-encode
-  // as JPEG, which also normalises HEIC/PNG phone photos and keeps the upload small.
-  function shrink(f){
+  // Whole-table photos: the hand is a small part of the frame, and the API works
+  // at ~1568px, so card corners would be a few pixels tall. Step 1 finds the hand
+  // in a downscaled copy; step 2 crops that box from the full-resolution original.
+  function loadImage(f){
     return new Promise((res, rej) => {
       const url = URL.createObjectURL(f), img = new Image();
-      img.onload = () => {
-        const s = Math.min(1, 1568 / Math.max(img.naturalWidth, img.naturalHeight));
-        const c = document.createElement("canvas");
-        c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        res(c.toDataURL("image/jpeg", 0.88));
-      };
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
       img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("This browser couldn't open that image. Try a JPEG or PNG.")); };
       img.src = url;
     });
   }
+  // Render a region (fractions 0..1, or the whole image) as JPEG with the long edge
+  // at most 1568px; small crops are enlarged up to 2x so corners reach ~1000px.
+  function render(img, box){
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const b = box || { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const sx = b.x0 * W, sy = b.y0 * H, sw = (b.x1 - b.x0) * W, sh = (b.y1 - b.y0) * H;
+    const L = Math.max(sw, sh), k = Math.min(1568 / L, Math.max(1, Math.min(2, 1000 / L)));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+    c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.9);
+  }
+  // Pad the located box so cards at the edge of the fan aren't clipped.
+  function padBox(bx){
+    const cl = v => Math.max(0, Math.min(1, +v || 0));
+    let x0 = cl(Math.min(bx.x0, bx.x1)), x1 = cl(Math.max(bx.x0, bx.x1)), y0 = cl(Math.min(bx.y0, bx.y1)), y1 = cl(Math.max(bx.y0, bx.y1));
+    if (x1 - x0 < 0.01 || y1 - y0 < 0.01) return null;
+    const px = Math.max(0.03, (x1 - x0) * 0.15), py = Math.max(0.03, (y1 - y0) * 0.15);
+    return { x0: cl(x0 - px), y0: cl(y0 - py), x1: cl(x1 + px), y1: cl(y1 + py) };
+  }
+  function showBox(box){
+    const el = $("photoBox");
+    if (!box) { el.hidden = true; return; }
+    Object.assign(el.style, { left: box.x0 * 100 + "%", top: box.y0 * 100 + "%", width: (box.x1 - box.x0) * 100 + "%", height: (box.y1 - box.y0) * 100 + "%" });
+    el.hidden = false;
+  }
 
-  async function read(dataUrl){
+  async function read(dataUrl, mode){
     let r;
     try {
       r = await fetch(RELAY_URL, {
         method: "POST",
         headers: { "content-type": "application/json", "x-access-code": $("photoKey").value.trim() },
-        body: JSON.stringify({ model: $("photoModel").value, image: dataUrl.split(",")[1] })
+        body: JSON.stringify({ mode: mode || "read", model: $("photoModel").value, image: dataUrl.split(",")[1] })
       });
     } catch (e) { throw new Error("Couldn't reach the photo service. Check your connection."); }
     const j = await r.json().catch(() => ({}));
@@ -1389,10 +1416,18 @@ refresh();
     $("photoBtn").disabled = $("photoPick").disabled = true;
     try {
       setStatus("Preparing image…");
-      const dataUrl = await shrink(f);
-      const pv = $("photoPreview"); pv.src = dataUrl; pv.hidden = false;
+      const img = await loadImage(f), whole = render(img, null);
+      const pv = $("photoPreview"); pv.src = whole; pv.hidden = false;
+      showBox(null); $("photoCrop").hidden = true;
+      setStatus("Finding your hand…");
+      const loc = await read(whole, "locate");
+      const box = loc && loc.found && loc.box ? padBox(loc.box) : null;
+      let shot = whole;
+      if (box) { shot = render(img, box); showBox(box); const pc = $("photoCrop"); pc.src = shot; pc.hidden = false; }
       setStatus("Reading cards…");
-      apply(await read(dataUrl));
+      const out = await read(shot, "read");
+      if (!box) out.notes = "Couldn't find the hand in the photo, so the whole picture was read." + (out.notes ? " " + out.notes : "");
+      apply(out);
     } catch (e) {
       setStatus(e.message || String(e), true);
     } finally {

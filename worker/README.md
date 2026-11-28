@@ -10,7 +10,7 @@ The worker isn't a general proxy. The prompt, tool, model list (Sonnet 5.5 or Op
 2. **Add the secrets.** Open the worker's Settings → Variables and Secrets, and add:
    - `ANTHROPIC_API_KEY` (Secret): your key from console.anthropic.com
    - `ACCESS_CODE` (Secret): the password your group will type in
-   - `DAILY_LIMIT` (Text, optional): photos per UTC day. The default is 200.
+   - `DAILY_LIMIT` (Text, optional): requests per UTC day. Each photo takes two (find the hand, then read it), so 200 allows 100 photos. The default is 200.
 3. **Add the daily counter.** Go to Storage & Databases → KV → Create namespace and call it `ohhell-photo-usage`. Then open the worker's Settings → Bindings → Add → KV namespace. Set the variable name to `USAGE` and pick that namespace. If you skip this step there's no daily cap.
 4. **Point the page at the worker.** Copy the worker's URL, which looks like `https://ohhell-photo.<your-subdomain>.workers.dev`. In `ohhell.html`, set `RELAY_URL` to that URL.
 
