@@ -221,7 +221,7 @@ label.field > .lbl { display: block; font-size: .8rem; color: var(--dim); margin
 .tip { border-bottom: 1px dotted rgba(0,255,160,.45); cursor: help; }
 .hint { font-size: .78rem; color: var(--faint); margin-top: 4px; }
 
-select, input[type=number] {
+select, input[type=number], input[type=password] {
   width: 100%; padding: 7px 9px;
   background: rgba(0,0,0,.35);
   border: 1px solid var(--border);
@@ -3391,10 +3391,14 @@ const NET2_W3=[
 /* ===== UI ===== */
 const $ = id => document.getElementById(id);
 // defaults: the worked example - AKJ4 of trumps, diamonds, seat 4 of 5, bids 0/1/2 ahead
-const DEFAULT_HAND  = [2*13+12, 2*13+11, 2*13+9, 2*13+2];   // A K J 4 of diamonds
-const DEFAULT_TRUMP = 2;                                     // diamonds
-const DEFAULT_SEAT  = 3;                                     // seat 4 of 5
-const DEFAULT_PRIOR = [0, 1, 2];
+/* Defaults (Jim Agniel): the hand in the sample photo (ohhell-sample.jpg) -
+   8A of hearts, K97 of spades, 10 of diamonds, 10 9 Q of clubs; hearts trump with
+   the 3 of hearts turned; seat 3 of 5 behind bids of 1 and 2. */
+const DEFAULT_HAND  = [1*13+6, 1*13+12, 0*13+11, 0*13+7, 0*13+5, 2*13+8, 3*13+8, 3*13+7, 3*13+10];
+const DEFAULT_TRUMP = 1;                                     // hearts
+const DEFAULT_TURNED = 1*13+1;                               // 3 of hearts turned for trump
+const DEFAULT_SEAT  = 2;                                     // seat 3 of 5
+const DEFAULT_PRIOR = [1, 2];
 let hand = DEFAULT_HAND.slice(), trump = DEFAULT_TRUMP, trumpCard = -1, results = null, chartBid = null, running = false;
 let profileVals = {};        // seat index -> {bias, noise}; empty means everyone optimal
 
@@ -3808,6 +3812,7 @@ function renderChart(){
   buildPrior(); buildProfiles();
   const inp = [...$("priorRow").querySelectorAll("input")];
   DEFAULT_PRIOR.forEach((v,i)=>{ if(inp[i]) inp[i].value = String(v); });
+  trumpCard = DEFAULT_TURNED;
   syncTrump();
 })();
 
@@ -4012,6 +4017,27 @@ body::before {
     if (bad) msg += " Skipped " + bad + " unreadable entr" + (bad === 1 ? "y" : "ies") + ".";
     setStatus(msg + " Fix anything wrong by clicking cards above.", unsure.size > 0 || cards.length > maxN);
     $("photoNote").textContent = out.notes || "";
+  }
+
+  /* Sample photo shown on load: the read was done ahead of time and is stored
+     here, so opening the page makes no API call. The hand and table it describes
+     are the calculator's defaults above. Skipped when a #h=... setup link loads
+     a different hand. */
+  const SAMPLE = {
+    photo: "ohhell-sample.jpg", crop: "ohhell-sample-hand.jpg",
+    box: { x0: 0.30, y0: 0.60, x1: 0.75, y1: 1.0 },
+    out: { cards: [["8","hearts"],["A","hearts"],["K","spades"],["9","spades"],["7","spades"],["10","diamonds"],["10","clubs"],["9","clubs"],["Q","clubs"]]
+             .map(([rank, suit]) => ({ rank, suit, confident: true })),
+           leftmost: { rank: "8", suit: "hearts" }, notes: "" }
+  };
+  if (!/(^|[#&])h=/.test(location.hash)) {
+    panel.hidden = false;
+    const pv = $("photoPreview"); pv.src = SAMPLE.photo; pv.hidden = false; showBox(SAMPLE.box);
+    const pc = $("photoCrop"); pc.src = SAMPLE.crop; pc.hidden = false;
+    const tc = trumpCard;
+    apply(SAMPLE.out);
+    if (trump === suitOf(tc)) { trumpCard = tc; syncTrump(); }   // keep the turned 3 of hearts
+    setStatus("Sample photo, read ahead of time: 9 cards, hearts trump. Choose a photo to read your own hand.");
   }
 
   file.addEventListener("change", async () => {

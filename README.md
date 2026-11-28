@@ -42,6 +42,7 @@ Two features only work on the live site:
 | `worker/` | Cloudflare Worker that relays hand photos to Claude for the Photo button. It holds the Anthropic API key and enforces a group password and a daily cap. The deploy steps are in [`worker/README.md`](worker/README.md). |
 | `void_odds.py` | Computes the exact probabilities behind the Void odds tab: how likely it is that j of N players hold k voids, for 3–7 players. Needs NumPy. Run `python3 void_odds.py` to write `void_odds.json` and `void_odds.csv`; it checks its results as it runs. |
 | `oh-hell-void-odds.xlsx` | The void-odds tables as a spreadsheet. |
+| `ohhell-sample*.jpg` | Sample table photo and the crop of the hand, shown on the calculator's first load. The read was done ahead of time, so loading the page makes no API call. |
 | `*.old` | Earlier versions of the landing page and calculator, kept for reference. |
 
 ## License
