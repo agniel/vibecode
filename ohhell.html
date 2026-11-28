@@ -112,6 +112,8 @@
   calculator on agniel.github.io/vibecode. A tab bar adds the original
   calculator (ohhell-classic.html, with photo reading) and its Void odds tab,
   each loaded in a same-origin iframe so the two engines never share globals.
+  The Photo button (reads a hand from a photo via the Cloudflare Worker in
+  worker/) is ported here from the classic calculator.
   The open tab is kept in ?tab= so it doesn't collide with this page's
   #h=... setup links.
 -->
@@ -337,6 +339,37 @@ footer {
 
 @media (max-width: 520px) { .page { padding: 24px 14px 60px; } .panel { padding: 18px 14px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* small action button (random deal, spreadsheet link) */
+.mini {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+  background: rgba(0,255,160,.08); border: 1px solid rgba(0,255,160,.30); border-radius: 3px;
+  color: var(--green); font-family: 'Share Tech Mono', monospace; font-size: 10px; letter-spacing: .16em;
+  text-transform: uppercase; text-decoration: none; cursor: pointer; transition: background .15s;
+}
+.mini:hover { background: rgba(0,255,160,.18); }
+.mini:focus-visible { outline: 2px solid rgba(0,255,160,.45); outline-offset: 1px; }
+.headright { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+
+/* photo -> hand */
+.photo { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 14px; }
+.photo-grid { display: grid; grid-template-columns: minmax(0, 220px) 1fr; gap: 16px; align-items: start; }
+.photo-grid { overflow: hidden; }
+.photo-grid img { width: 100%; border: 1px solid var(--border); border-radius: 3px; display: block; }
+.photo-cfg { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin-bottom: 12px; }
+.photo-cfg label { display: flex; flex-direction: column; gap: 4px; }
+.photo-cfg input[type=password] { width: 240px; }
+.photo-cfg select { width: auto; }
+.photo-status { font-size: .9rem; color: var(--dim); min-height: 1.4em; }
+.photo-status.bad { color: var(--red); }
+.photo-read { margin-top: 8px; font-size: 1.1rem; letter-spacing: .05em; }
+.photo-read .c { margin-right: 10px; }
+.photo-read .c.low { text-decoration: underline dotted; text-underline-offset: 4px; }
+.ct.unsure { outline: 2px dashed #ffc857; outline-offset: -3px; }
+.embed .back, .embed .badge, .embed h1, .embed .tagline, .embed .rule, .embed .tabs, .embed footer { display: none !important; }
+.embed .page { padding: 0 0 24px; max-width: none; }
+
+@media (max-width: 520px) { .photo-grid { grid-template-columns: 1fr; } }
+
 /* tabs (Jim Agniel): classic calculator and void odds load in iframes */
 .tabs { display: flex; gap: 6px; margin: -8px 0 24px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .tabs button {
@@ -376,10 +409,47 @@ footer {
   <div class="panel">
     <div class="panel-head">
       <div class="eyebrow">Your hand</div>
-      <div class="eyebrow" id="handCount">no cards selected</div>
+      <div class="headright">
+        <div class="eyebrow" id="handCount">no cards selected</div>
+        <button class="mini" id="photoBtn" title="Take a photo or pick one from your gallery, and read the cards into the picker.">Photo</button>
+        <input type="file" id="photoFile" accept="image/*" hidden>
+      </div>
     </div>
     <div class="deck"><div class="deck-inner" id="deck"></div></div>
     <div class="hand" id="handOut"></div>
+
+    <div class="photo" id="photoPanel" hidden>
+      <div class="photo-cfg">
+        <label><span class="eyebrow">Group password</span>
+          <input type="password" id="photoKey" placeholder="ask Jim" autocomplete="off" spellcheck="false"></label>
+        <label><span class="eyebrow">Model</span>
+          <select id="photoModel">
+            <option value="claude-sonnet-5-5">Sonnet 5.5 (fast)</option>
+            <option value="claude-opus-5-5">Opus 5.5 (most accurate)</option>
+          </select></label>
+        <label style="flex-direction:row;align-items:center;gap:6px;height:30px" title="Sort your trumps to the left end of your hand. Turn off for no-trump rounds or when you hold no trumps.">
+          <input type="checkbox" id="photoTrumpLeft" checked> <span class="eyebrow">Left card sets trump</span></label>
+        <button class="mini" id="photoPick">Choose photo</button>
+        <button class="mini" id="photoClose">Close</button>
+      </div>
+      <div class="hint" style="margin-bottom:12px">The photo is read by Claude through a small relay and isn't stored.
+        The password is remembered in this browser. Fan the cards so every corner index shows,
+        with your trumps sorted to the left end: the leftmost card's suit sets trump.</div>
+      <div class="photo-grid">
+        <div>
+          <div style="position:relative">
+            <img id="photoPreview" alt="Photo of the table" hidden>
+            <div id="photoBox" hidden style="position:absolute;border:2px solid #ffc857;border-radius:2px;box-shadow:0 0 0 9999px rgba(0,0,0,.25);pointer-events:none"></div>
+          </div>
+          <img id="photoCrop" alt="The area read as your hand" hidden style="margin-top:8px">
+        </div>
+        <div>
+          <div class="photo-status" id="photoStatus">Choose a photo to read.</div>
+          <div class="photo-read" id="photoRead"></div>
+          <div class="hint" id="photoNote"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- setup -->
@@ -3797,6 +3867,181 @@ body::before {
   z-index: -1;
 }
 </style>
+<script>
+/* =============================================================================
+   PHOTO -> HAND  (ported from ohhell-classic.html by Jim Agniel)
+   Reads a photo of a held hand with Claude's vision model and loads the cards
+   into the picker. The page is static, so the photo goes to a Cloudflare Worker
+   (worker/ohhell-photo.js) that holds the API key, checks the group password,
+   enforces a daily cap and returns the cards as structured JSON. The prompt
+   lives in the worker, not here. Cards the model is unsure of get a dashed outline
+   in the picker so they can be checked; clicking a card clears the mark.
+   Trump comes from the leftmost card (trumps are sorted left by convention)
+   unless that box is unchecked; players, seat and the bids ahead are left as set.
+   ============================================================================= */
+(function(){
+  const RELAY_URL = "https://ohhell-photo.agniel.workers.dev";   // worker/ohhell-photo.js
+  const KEY_LS = "ohhell.photoPassword", MODEL_LS = "ohhell.visionModel";
+  const SUITS = { spades:0, hearts:1, diamonds:2, clubs:3 };
+  const RANKS = { "2":0,"3":1,"4":2,"5":3,"6":4,"7":5,"8":6,"9":7,"10":8,"T":8,"J":9,"Q":10,"K":11,"A":12 };
+  const panel = $("photoPanel"), file = $("photoFile"), status = $("photoStatus");
+  const ls = { get:k=>{ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+               set:(k,v)=>{ try{ v ? localStorage.setItem(k,v) : localStorage.removeItem(k); }catch(e){} } };
+
+  $("photoKey").value = ls.get(KEY_LS) || "";
+  if (ls.get(MODEL_LS)) $("photoModel").value = ls.get(MODEL_LS);
+  $("photoKey").addEventListener("change", e => ls.set(KEY_LS, e.target.value.trim()));
+  $("photoModel").addEventListener("change", e => ls.set(MODEL_LS, e.target.value));
+  const TL_LS = "ohhell.photoTrumpLeft";
+  if (ls.get(TL_LS) === "0") $("photoTrumpLeft").checked = false;
+  $("photoTrumpLeft").addEventListener("change", e => ls.set(TL_LS, e.target.checked ? "1" : "0"));
+
+  const setStatus = (msg, bad) => { status.textContent = msg; status.classList.toggle("bad", !!bad); };
+  const pickPhoto = () => {
+    if (!$("photoKey").value.trim()) { setStatus("Enter the group password first.", true); $("photoKey").focus(); return; }
+    file.click();
+  };
+  $("photoBtn").addEventListener("click", () => {
+    panel.hidden = false;
+    if ($("photoKey").value.trim()) pickPhoto(); else { setStatus("Enter the group password, then choose a photo."); $("photoKey").focus(); }
+  });
+  $("photoPick").addEventListener("click", pickPhoto);
+  $("photoClose").addEventListener("click", () => { panel.hidden = true; });
+  $("deck").addEventListener("click", e => { const b = e.target.closest(".ct"); if (b) b.classList.remove("unsure"); });
+
+  // Whole-table photos: the hand is a small part of the frame, and the API works
+  // at ~1568px, so card corners would be a few pixels tall. Step 1 finds the hand
+  // in a downscaled copy; step 2 crops that box from the full-resolution original.
+  function loadImage(f){
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(f), img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("This browser couldn't open that image. Try a JPEG or PNG.")); };
+      img.src = url;
+    });
+  }
+  // Render a region (fractions 0..1, or the whole image) as JPEG with the long edge
+  // at most 1568px; small crops are enlarged up to 2x so corners reach ~1000px.
+  function render(img, box){
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const b = box || { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const sx = b.x0 * W, sy = b.y0 * H, sw = (b.x1 - b.x0) * W, sh = (b.y1 - b.y0) * H;
+    const L = Math.max(sw, sh), k = Math.min(1568 / L, Math.max(1, Math.min(2, 1000 / L)));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+    c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.9);
+  }
+  // Pad the located box so cards at the edge of the fan aren't clipped.
+  function padBox(bx){
+    const cl = v => Math.max(0, Math.min(1, +v || 0));
+    let x0 = cl(Math.min(bx.x0, bx.x1)), x1 = cl(Math.max(bx.x0, bx.x1)), y0 = cl(Math.min(bx.y0, bx.y1)), y1 = cl(Math.max(bx.y0, bx.y1));
+    if (x1 - x0 < 0.01 || y1 - y0 < 0.01) return null;
+    const px = Math.max(0.03, (x1 - x0) * 0.15), py = Math.max(0.03, (y1 - y0) * 0.15);
+    return { x0: cl(x0 - px), y0: cl(y0 - py), x1: cl(x1 + px), y1: cl(y1 + py) };
+  }
+  function showBox(box){
+    const el = $("photoBox");
+    if (!box) { el.hidden = true; return; }
+    Object.assign(el.style, { left: box.x0 * 100 + "%", top: box.y0 * 100 + "%", width: (box.x1 - box.x0) * 100 + "%", height: (box.y1 - box.y0) * 100 + "%" });
+    el.hidden = false;
+  }
+
+  async function read(dataUrl, mode){
+    let r;
+    try {
+      r = await fetch(RELAY_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-access-code": $("photoKey").value.trim() },
+        body: JSON.stringify({ mode: mode || "read", model: $("photoModel").value, image: dataUrl.split(",")[1] })
+      });
+    } catch (e) { throw new Error("Couldn't reach the photo service. Check your connection."); }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { ls.set(KEY_LS, ""); throw new Error("Wrong group password."); }
+    if (!r.ok) throw new Error(j.error || ("Photo service error (HTTP " + r.status + ")."));
+    return j;
+  }
+
+  function apply(out){
+    const seen = new Set(), cards = [], unsure = new Set();
+    let bad = 0;
+    for (const c of out.cards || []) {
+      const s = SUITS[String(c.suit).toLowerCase()], r = RANKS[String(c.rank).toUpperCase()];
+      if (s === undefined || r === undefined) { bad++; continue; }
+      const id = s * 13 + r;
+      if (seen.has(id)) continue;                 // one deck: a repeat is a double count
+      seen.add(id); cards.push(id);
+      if (c.confident === false) unsure.add(id);
+    }
+    const P = +$("players").value, maxN = Math.floor(52 / P);
+    if (!cards.length) { setStatus("No cards found in that photo.", true); return; }
+
+    hand = cards;
+    document.querySelectorAll("#deck .ct").forEach(b => {
+      const id = +b.dataset.card;
+      b.classList.toggle("on", hand.includes(id));
+      b.classList.toggle("unsure", unsure.has(id));
+    });
+    // Convention: trumps are sorted to the left end, so the leftmost card's suit is trump.
+    let trumpMsg = "";
+    if ($("photoTrumpLeft").checked) {
+      const L = out.leftmost || {}, ls_ = SUITS[String(L.suit || "").toLowerCase()];
+      if (ls_ !== undefined) {
+        if (trump !== ls_) trumpCard = -1;   // a turned card of the old suit no longer applies
+        trump = ls_;
+        trumpMsg = " Trump set to " + ["spades","hearts","diamonds","clubs"][ls_] + " from the leftmost card.";
+      } else trumpMsg = " Couldn't tell which card is leftmost, so trump wasn't changed.";
+    }
+    if (hand.includes(trumpCard)) trumpCard = -1;   // the turned card can't also be in your hand
+    results = null; $("results").style.display = "none";
+    refresh(); syncTrump();
+
+    const ro = $("photoRead"); ro.innerHTML = "";
+    cards.slice().sort((a, b) => a - b).forEach(id => {
+      const sp = document.createElement("span");
+      sp.className = "c" + (unsure.has(id) ? " low" : "");
+      sp.style.color = isRed(suitOf(id)) ? "var(--red)" : "#e8f4ff";
+      sp.textContent = RANKL[id % 13] + GLYPH[suitOf(id)];
+      if (unsure.has(id)) sp.title = "Low confidence - check this one";
+      ro.appendChild(sp);
+    });
+    let msg = "Read " + cards.length + " card" + (cards.length === 1 ? "" : "s") + " into the picker." + trumpMsg;
+    if (unsure.size) msg += " " + unsure.size + " uncertain (dashed in the picker) - check them.";
+    if (cards.length > maxN) msg += " That's more than " + P + " players can each hold; check the count.";
+    if (bad) msg += " Skipped " + bad + " unreadable entr" + (bad === 1 ? "y" : "ies") + ".";
+    setStatus(msg + " Fix anything wrong by clicking cards above.", unsure.size > 0 || cards.length > maxN);
+    $("photoNote").textContent = out.notes || "";
+  }
+
+  file.addEventListener("change", async () => {
+    const f = file.files && file.files[0]; file.value = "";
+    if (!f) return;
+    panel.hidden = false;
+    $("photoRead").innerHTML = ""; $("photoNote").textContent = "";
+    $("photoBtn").disabled = $("photoPick").disabled = true;
+    try {
+      setStatus("Preparing image…");
+      const img = await loadImage(f), whole = render(img, null);
+      const pv = $("photoPreview"); pv.src = whole; pv.hidden = false;
+      showBox(null); $("photoCrop").hidden = true;
+      setStatus("Finding your hand…");
+      const loc = await read(whole, "locate");
+      const box = loc && loc.found && loc.box ? padBox(loc.box) : null;
+      let shot = whole;
+      if (box) { shot = render(img, box); showBox(box); const pc = $("photoCrop"); pc.src = shot; pc.hidden = false; }
+      setStatus("Reading cards…");
+      const out = await read(shot, "read");
+      if (!box) out.notes = "Couldn't find the hand in the photo, so the whole picture was read." + (out.notes ? " " + out.notes : "");
+      apply(out);
+    } catch (e) {
+      setStatus(e.message || String(e), true);
+    } finally {
+      $("photoBtn").disabled = $("photoPick").disabled = false;
+    }
+  });
+})();
+</script>
+
 <script>
 /* =============================================================================
    TABS (Jim Agniel)
