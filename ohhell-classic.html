@@ -1482,9 +1482,18 @@ const VOID = {"3,1,exactly,0":[1.0,0.0,0.0,0.0],"3,1,exactly,1":[1.0,0.0,0.0,0.0
   window.addEventListener("hashchange", () => show(location.hash === "#voids" ? "voids" : "bid", false));
 
   /* ---- current deal from the calculator ---- */
+  /* ?deal=parent: embedded as the Void odds tab of ohhell.html, so read the hand
+     and player count from that page's calculator (window.ohhellDeal) instead of
+     this page's own, which is hidden there. */
+  const fromParent = new URLSearchParams(location.search).get("deal") === "parent";
+  function parentDeal(){
+    try { const f = window.parent !== window && window.parent.ohhellDeal; return typeof f === "function" ? f() : null; }
+    catch (e) { return null; }
+  }
   function deal(){
-    const n = +$("players").value;
-    const cards = (typeof hand !== "undefined") ? hand : [];
+    const pd = fromParent ? parentDeal() : null;
+    const n = pd ? pd.n : +$("players").value;
+    const cards = pd ? pd.hand : (typeof hand !== "undefined") ? hand : [];
     const suits = new Set(cards.map(c => Math.floor(c / 13)));
     return { n, m: cards.length, voids: cards.length ? 4 - suits.size : null };
   }
@@ -1587,6 +1596,7 @@ const VOID = {"3,1,exactly,0":[1.0,0.0,0.0,0.0],"3,1,exactly,1":[1.0,0.0,0.0,0.0
   document.getElementById("deck").addEventListener("click", () => setTimeout(() => { if (!$("tab-voids").hidden) readout(); }, 0));
 
   document.addEventListener("ohhell:deal", () => { if (!$("tab-voids").hidden) openVoids(); });
+  window.ohhellRefreshVoids = openVoids;   // called by ohhell.html when its Void odds tab opens
   if (location.hash === "#voids") show("voids", false);
 })();
 </script>

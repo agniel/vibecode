@@ -112,6 +112,7 @@
   calculator on agniel.github.io/vibecode. A tab bar adds the original
   calculator (ohhell-classic.html, with photo reading) and its Void odds tab,
   each loaded in a same-origin iframe so the two engines never share globals.
+  Void odds reads the hand and player count from this page (window.ohhellDeal).
   The Photo button (reads a hand from a photo via the Cloudflare Worker in
   worker/) is ported here from the classic calculator.
   The open tab is kept in ?tab= so it doesn't collide with this page's
@@ -567,7 +568,7 @@ footer {
     <iframe class="tabframe" title="Classic bid calculator" data-src="ohhell-classic.html?embed=1"></iframe>
   </section>
   <section id="tab-voids" role="tabpanel" aria-labelledby="tabbtn-voids" hidden>
-    <iframe class="tabframe" title="Void odds" data-src="ohhell-classic.html?embed=1#voids"></iframe>
+    <iframe class="tabframe" title="Void odds" data-src="ohhell-classic.html?embed=1&deal=parent#voids"></iframe>
   </section>
 
   <footer>OH HELL &middot; MONTE CARLO BID EV &middot; &copy; 2026 JIM AGNIEL &middot; MODIFIED BY MATT GLASSMAN &middot; <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:inherit">GNU GPL v3</a> &middot; <a href="https://github.com/meg11778/vibecode" style="color:inherit">SOURCE</a></footer>
@@ -4051,6 +4052,8 @@ body::before {
    ============================================================================= */
 (function(){
   const tabs = [...document.querySelectorAll('.tabs [role="tab"]')];
+  // The Void odds tab reads the hand and player count from this page's calculator.
+  window.ohhellDeal = () => ({ n: +document.getElementById("players").value, hand: hand.slice() });
   const NAMES = ["net", "classic", "voids"];
   function fit(fr){
     try {
@@ -4069,6 +4072,7 @@ body::before {
     });
     const fr = document.querySelector("#tab-" + name + " iframe");
     if (fr && !fr.src) { fr.addEventListener("load", () => fit(fr)); fr.src = fr.dataset.src; }
+    else if (fr && name === "voids") { try { fr.contentWindow.ohhellRefreshVoids(); } catch (e) {} }   // pick up hand changes
     if (push) {
       const u = new URL(location.href);
       if (name === "net") u.searchParams.delete("tab"); else u.searchParams.set("tab", name);
