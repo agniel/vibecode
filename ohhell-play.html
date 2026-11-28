@@ -3741,8 +3741,11 @@ function endHand(){
 
    Works from a saved record, so any saved hand can be assessed. Runs in short
    slices so the page stays responsive. */
-const ASSESS = { thin:30, samples:160, minor:0.25, major:1.0, fitOnly:true };   // fitOnly (21 Nov 2026): price choices only on imagined layouts that fit the bids
-function assessSetup(r){
+const ASSESS = { thin:30, samples:160, minor:0.25, major:1.0, fitOnly:true, exact:20000 };   // fitOnly (21 Nov 2026): price choices only on imagined layouts that fit the bids
+/* seat: whose decisions to collect (0 = You). judgeSet: also judge cards that were entered in the deal set-up, which
+   the ordinary report leaves alone (25 Nov 2026, for reviewing every player of a hand typed in from a book). */
+function assessSetup(r, seat, judgeSet){
+  const me=seat||0;
   const Pn=r.players.length, n=r.cards, trump=r.trump?"SHDC".indexOf(r.trump):-1, turned=r.turned?parseCard(r.turned):-1;
   const hands=r.hands.map(h=>h.map(parseCard)), bids=new Array(Pn).fill(0), order=r.bids.map(b=>b.seat);
   for(const b of r.bids) bids[b.seat]=b.bid;
@@ -3752,10 +3755,10 @@ function assessSetup(r){
     let led=-1, winCard=-1, winner=k.leader; const trick=[];
     k.plays.forEach((p,i)=>{
       const c=parseCard(p.card);
-      const snap=()=>({ hand:hands[0].slice(), seen:seen.slice(), voids:voids.map(v=>v.slice()), lens:hands.map(h=>h.length), won:won.slice(), led, winCard, winner, playedInTrick:i, trick:trick.slice() });
-      if(p.seat===0) mine.push({ trick:ti, card:c, st:snap(), truth:hands.map(h=>h.slice()) });     // for the value of the hand as the cards lay
-      if(p.seat===0)
-        decisions.push({ trick:ti, card:c, noChoice: p.by==="set" ? "set" : legalCards(hands[0],led).length>1 ? null : "only", st:{ hand:hands[0].slice(), seen:seen.slice(), voids:voids.map(v=>v.slice()), lens:hands.map(h=>h.length),
+      const snap=()=>({ hand:hands[me].slice(), seen:seen.slice(), voids:voids.map(v=>v.slice()), lens:hands.map(h=>h.length), won:won.slice(), led, winCard, winner, playedInTrick:i, trick:trick.slice() });
+      if(p.seat===me) mine.push({ trick:ti, card:c, st:snap(), truth:hands.map(h=>h.slice()) });     // for the value of the hand as the cards lay
+      if(p.seat===me)
+        decisions.push({ trick:ti, card:c, noChoice: p.by==="set" && !judgeSet ? "set" : legalCards(hands[me],led).length>1 ? null : "only", st:{ hand:hands[me].slice(), seen:seen.slice(), voids:voids.map(v=>v.slice()), lens:hands.map(h=>h.length),
           won:won.slice(), led, winCard, winner, playedInTrick:i, trick:trick.slice(), playedBy:playedBy.map(x=>x.slice()), hist:hist.slice() } });
       hands[p.seat].splice(hands[p.seat].indexOf(c),1); seen[c]=1; trick.push(c); playedBy[p.seat].push(c); hist.push({ seat:p.seat, card:c });
       if(i===0) led=suitOf(c); else if(suitOf(c)!==led) voids[p.seat][led]=true;
@@ -3763,8 +3766,8 @@ function assessSetup(r){
     });
     won[k.winner]++;
   });
-  let h=0; for(const ch of (r.id+r.savedAt)) h=(Math.imul(h,31)+ch.charCodeAt(0))>>>0;
-  return { Pn, n, trump, turned, bids, order, decisions, mine, rng:mulberry32(h||1) };
+  let h=0; for(const ch of (r.id+r.savedAt+(me?"/"+me:""))) h=(Math.imul(h,31)+ch.charCodeAt(0))>>>0;
+  return { Pn, n, trump, turned, bids, order, decisions, mine, me, rng:mulberry32(h||1) };
 }
 /* Hidden hands for the other seats: random, respecting the suits each has
    shown out of (the sampler the self-play training used). */
@@ -3785,9 +3788,19 @@ function dealHidden(unseen, lens, voids, Pn, rand, me){
   const card=[], owner=[]; for(let p=0;p<Pn;p++) if(p!==me) for(const c of start[p]){ card.push(c); owner.push(p); }
   const dealt=new Set(card); for(const c of unseen) if(!dealt.has(c)){ card.push(c); owner.push(-1); }
   const N=card.length, ok=(c,o)=> o<0 || !voids[o][suitOf(c)];
-  for(let step=0, steps=8*N; step<steps; step++){
-    const a=(rand()*N)|0, b=(rand()*N)|0; if(owner[a]===owner[b]) continue;
-    if(ok(card[a],owner[b]) && ok(card[b],owner[a])){ const t=card[a]; card[a]=card[b]; card[b]=t; }
+  // Exchanges of two cards alone cannot reach every deal: with three seats each out of a different suit and one card
+  // each, the two possible deals differ by a three-way exchange, and the first-fit start then came out 75 to 25
+  // (found by an outside review, 27 Nov 2026). So cards are also passed round rings of three and four places. With
+  // four suits, rings of up to four are enough to get from any deal that fits to any other.
+  const ix=[0,0,0,0];
+  for(let step=0, steps=Math.max(12*N,600); step<steps; step++){
+    const r=rand(), k = N<3 || r<0.4 ? 2 : N<4 || r<0.7 ? 3 : 4;
+    let good=true;
+    for(let i=0;i<k && good;i++){ ix[i]=(rand()*N)|0; for(let j=0;j<i;j++) if(ix[j]===ix[i]) good=false; }
+    if(!good) continue;
+    for(let i=0;i<k && good;i++) if(!ok(card[ix[i]], owner[ix[(i+1)%k]])) good=false;      // the card at each place moves on to the next
+    if(!good) continue;
+    const last=card[ix[k-1]]; for(let i=k-1;i>0;i--) card[ix[i]]=card[ix[i-1]]; card[ix[0]]=last;
   }
   const out=new Array(Pn); for(let p=0;p<Pn;p++) if(p!==me) out[p]=[];
   for(let i=0;i<N;i++) if(owner[i]>=0) out[owner[i]].push(card[i]);
@@ -3820,8 +3833,8 @@ function assessLayouts(A, st, K){
   const before=new Array(A.Pn).fill(0), posOf=new Array(A.Pn).fill(0); { let B=0; A.order.forEach((s,i)=>{ before[s]=B; posOf[s]=i; B+=A.bids[s]; }); }
   const deals=[], wts=[]; let wSum=0, wSum2=0;
   for(let d=0; d<K*8; d++){
-    const hands=dealHidden(unseen, st.lens, st.voids, A.Pn, A.rng); let w=1;
-    for(let s=1;s<A.Pn;s++){
+    const hands=dealHidden(unseen, st.lens, st.voids, A.Pn, A.rng, A.me); let w=1;
+    for(let s=0;s<A.Pn;s++){ if(s===A.me) continue;
       const full=hands[s].concat(st.playedBy[s]).sort((a,b)=>a-b), pos=posOf[s];
       w*=bidLikelihood(muFor(full,A.trump,A.n,A.Pn,pos)*auctionFactor(A.n,A.Pn,before[s],A.Pn-pos), A.n, pos===A.Pn-1 ? A.n-before[s] : -1, A.bids[s], PROFILE_DEFAULT);
     }
@@ -3875,14 +3888,85 @@ function playOut(A, st, hands, first, useNet, me){
         led, winCard, winner, playedInTrick, trick, hist:[{seat,card}] } */
 /* strict:true since 21 Nov 2026: the bots read only from imagined layouts that fit the bids (no fill-up with layouts that ignore them).
    One reading seat against the plain network, 4,320 deals on Matt Glassman's laptop: +$0.115 +/-0.092 a deal over fill-up, about 1.2 times the time. */
-const READ={ K:30, MF:12, beta:2, eps:0.02, bid:"net", sig:1, noPlay:false, strict:true, tries:30, tieNet:true, budget:2880, kMax:300, prec:1, deal:"fair", rounds:4, z:2, touch:true, anyTouch:true };   // sig: width of the bid fit as a multiple of the bid model's own (below 1 is a tighter fit); noPlay: ignore the cards played (tests only)
+const READ={ K:30, MF:12, beta:2, eps:0.02, bid:"net", sig:1, noPlay:false, strict:true, tries:30, tieNet:true, budget:2880, kMax:300, prec:1, deal:"fair", rounds:4, z:2, touch:true, anyTouch:true, exact:16000 };   // sig: width of the bid fit as a multiple of the bid model's own (below 1 is a tighter fit); noPlay: ignore the cards played (tests only)
 function readBidLik(mu,n,banned,obs){ const sig=sigLik(n,PROFILE_DEFAULT)*READ.sig; let p=0;
   for(const bd of bands(n,banned)){ if(bd.bid!==obs) continue; p += Phi(bd.hi>=n ? Infinity : (bd.hi-mu)/sig) - Phi(bd.lo<=0 ? -Infinity : (bd.lo-mu)/sig); }
   return Math.max(p,1e-12); }   // bid "exact": keep only layouts on which the bid formula makes exactly each bid (for tests against formula bidders)
 /* Layouts of the hidden cards for the seat to act, read from the bids and the
    play so far: M drawn to fit the bids, K of them kept in proportion to how
    well each explains the cards the other seats have played. */
+/* Late in a hand: layouts drawn exactly (27 Nov 2026, Matt Glassman's project; the method of oh-hell-source/exact-endgame).
+   The weight of a layout, bids and play together, is a product of one factor for each other seat, and each factor
+   depends only on that seat's own hand and on what everyone can see. So when the other seats hold few cards, every
+   hand each could hold is listed with its factor, and a layout is made by drawing each seat's hand from its own list
+   and starting again if two seats share a card. That gives layouts in exact proportion to their weight: nothing is
+   fitted against a budget, and no handful of candidates ends up carrying the whole read (the cause of nearly all the
+   reader's late mistakes against the answer key: wrong 6.1% when under 10 layouts carried the read, 0.2% over 30).
+   Used when the lists together are at most READ.exact hands (the report allows ASSESS.exact); null when it does not apply. */
+function readExact(S, rand, K){
+  const Pn=S.Pn, me=S.turn;
+  if(!(READ.exact>0) || READ.bid!=="net" || typeof bidNetCovers!=="function" || !bidNetCovers(Pn,S.n)) return null;
+  let tabs=S._exact;
+  if(tabs===undefined){
+    tabs=S._exact=null;
+    const mine=new Set(S.hand), unseen=[]; for(let c=0;c<52;c++) if(!S.seen[c] && !mine.has(c) && c!==S.turned) unseen.push(c);
+    const choose=(a,b)=>{ if(b<0||b>a) return 0; let r=1; for(let i=1;i<=b;i++) r=r*(a-b+i)/i; return r; };
+    const pools=[]; let total=0;
+    for(let q=0;q<Pn;q++){ if(q===me) continue; const pool=unseen.filter(c=>!S.voids[q][suitOf(c)]); pools[q]=pool; total+=choose(pool.length,S.lens[q]); }
+    if(total>READ.exact) return null;
+    const built=[];
+    for(let q=0;q<Pn;q++){ if(q===me) continue;
+      const k=S.lens[q], pool=pools[q], hands=[]; { const cur=[]; (function rec(i){ if(cur.length===k){ hands.push(cur.slice()); return; } for(let j=i;j<=pool.length-(k-cur.length);j++){ cur.push(pool[j]); rec(j+1); cur.pop(); } })(0); }
+      const playedQ=[]; for(const e of S.hist) if(e.seat===q) playedQ.push(e.card);
+      const pos=S.order.indexOf(q), ahead=S.order.slice(0,pos).map(x=>S.bids[x]), cum=new Float64Array(hands.length); let sum=0;
+      for(let x=0;x<hands.length;x++){
+        const hq=hands[x].concat(playedQ).sort((a,b)=>a-b);
+        let lw=Math.log(Math.max(1e-300, bidNetProbs(Pn,S.n,S.turned,pos,hq,ahead)[S.bids[q]])), bad=false;
+        if(!READ.noPlay && playedQ.length){
+          const won=new Array(Pn).fill(0), seen=new Uint8Array(52), voids=[...Array(Pn)].map(()=>[false,false,false,false]), lens=new Array(Pn).fill(S.n);
+          let led=-1, winCard=-1, winner=0, i=0, trick=[];
+          for(const e of S.hist){
+            const p=e.seat, c=e.card; if(i===0) winner=p;
+            if(p===q){
+              const lg=legalCards(hq,led);
+              if(!lg.includes(c)){ bad=true; break; }
+              if(lg.length>1){
+                const al=netChoose({ hand:hq, seen, voids, lens:lens.slice(), bids:S.bids, won, turn:q, led, winCard, winner, playedInTrick:i, trick, turned:S.turned, trump:S.trump, n:S.n, P:Pn }, 2).alts;
+                let mx=-Infinity, zc=0; for(const a of al){ if(a.score>mx) mx=a.score; if(a.card===c) zc=a.score; }
+                let tot=0; for(const a of al) tot+=Math.exp(READ.beta*(a.score-mx));
+                let pc=Math.exp(READ.beta*(zc-mx));
+                if(READ.touch){ const g=equivGroups(lg,seen,trick,S.turned,winCard,S.trump).find(z=>z.includes(c)); if(g && g.length>1){ pc=0; for(const a of al) if(g.includes(a.card)) pc+=Math.exp(READ.beta*(a.score-mx)); pc/=g.length; } }
+                lw+=Math.log((1-READ.eps)*pc/tot + READ.eps/lg.length);
+              }
+              hq.splice(hq.indexOf(c),1);
+            }
+            lens[p]--; seen[c]=1; trick.push(c);
+            if(i===0) led=suitOf(c); else if(suitOf(c)!==led) voids[p][led]=true;
+            if(beatsCard(c,winCard,S.trump)){ winCard=c; winner=p; }
+            if(++i===Pn){ won[winner]++; i=0; led=-1; winCard=-1; trick=[]; }
+          }
+        }
+        sum+= bad ? 0 : Math.exp(lw); cum[x]=sum;
+      }
+      if(!(sum>0)) return null;
+      built.push({ q, hands, cum, sum });
+    }
+    tabs=S._exact=built;
+  }
+  if(!tabs) return null;
+  const picks=[], used=new Uint8Array(52); let tries=0;
+  while(picks.length<K){
+    if(++tries>K*300) return null;                       // the seats' likely hands overlap too much to draw this way
+    used.fill(0); const hands=new Array(Pn); let clash=false;
+    for(const t of tabs){ const u=rand()*t.sum; let lo=0, hi=t.cum.length-1; while(lo<hi){ const m=(lo+hi)>>1; if(t.cum[m]<=u) lo=m+1; else hi=m; }
+      const h=t.hands[lo]; for(const c of h) if(used[c]){ clash=true; break; } if(clash) break; for(const c of h) used[c]=1; hands[t.q]=h.slice(); }
+    if(clash) continue;
+    hands[me]=S.hand; picks.push(hands);
+  }
+  return { picks, cands:picks, ess:K, fit:true, fitted:K, exact:true };
+}
 function readLayouts(S, rand, M, K){
+  { const X=readExact(S, rand, K); if(X) return X; }
   const Pn=S.Pn, me=S.turn;
   const mine=new Set(S.hand), unseen=[];
   for(let c=0;c<52;c++) if(!S.seen[c] && !mine.has(c) && c!==S.turned) unseen.push(c);
@@ -4183,8 +4267,8 @@ function bustStudy(Pn, n, deals, seed){
 }
 const verdictOf = (cost, se) => cost<ASSESS.minor ? "ok" : cost<=2*se ? "close" : cost<ASSESS.major ? "minor" : "major";
 /* How the bid did, from the simulation run on your hand when the hand ended. */
-function assessBid(r){
-  const b=r.bids.find(x=>x.seat===0);
+function assessBid(r, seat){
+  const b=r.bids.find(x=>x.seat===(seat||0));
   if(!b || !b.sim) return null;
   const mine=b.sim.find(x=>x.bid===b.bid), best=b.sim.reduce((a,x)=>x.edge>a.edge?x:a, b.sim[0]);
   if(!mine) return { bid:b.bid, best:best.bid, verdict:"unpriced" };
@@ -4193,8 +4277,9 @@ function assessBid(r){
 }
 /* Run the assessment. onProgress(done, total); onDone(assessment). Returns a
    function that cancels it. */
-function assessHand(r, onProgress, onDone){
-  const prec=ASSESS.prec||READ.prec, A=assessSetup(r), K=Math.round(ASSESS.samples*prec), useNet=netCovers(A.Pn,A.n,A.trump), out=[];
+function assessHand(r, onProgress, onDone, o){
+  o=o||{};
+  const me=o.seat||0, prec=ASSESS.prec||READ.prec, A=assessSetup(r, me, !!o.judgeSet), K=Math.round(ASSESS.samples*prec), useNet=netCovers(A.Pn,A.n,A.trump), out=[];
   let di=0, cur=null, dead=false;
   const total=A.decisions.length;
   function slice(){
@@ -4204,8 +4289,9 @@ function assessHand(r, onProgress, onDone){
     while(performance.now()-t0<30){
       if(di>=total){
         // the hand as the cards lay: after each card I played, my result if every seat then plays on as the bots do on the actual deal
-        const lay=A.mine.map(m=>({ trick:m.trick, worth:+playOut(A,m.st,m.truth,m.card,useNet).toFixed(2) }));
-        const a={ version:8, prec, unit:"money", reading:useNet, samples:K, by: useNet ? "neural network" : "rules engine", plays:out, lay, bid:assessBid(r) };
+        const lay=A.mine.map(m=>({ trick:m.trick, worth:+playOut(A,m.st,m.truth,m.card,useNet,me).toFixed(2) }));
+        const a={ version:8, prec, unit:"money", reading:useNet, samples:K, by: useNet ? "neural network" : "rules engine", plays:out, lay, bid: o.bid!==undefined ? o.bid : assessBid(r, me) };
+        if(me) a.seat=me;
         return onDone(a);
       }
       const D=A.decisions[di];
@@ -4217,20 +4303,20 @@ function assessHand(r, onProgress, onDone){
         // with the network playing, the layouts are read from the play so far as well as from the bids
         let L;
         if(useNet){
-          const S={ Pn:A.Pn, n:A.n, trump:A.trump, turned:A.turned, bids:A.bids, order:A.order, hand:D.st.hand, seen:D.st.seen, voids:D.st.voids, lens:D.st.lens, turn:0, hist:D.st.hist };
+          const S={ Pn:A.Pn, n:A.n, trump:A.trump, turned:A.turned, bids:A.bids, order:A.order, hand:D.st.hand, seen:D.st.seen, voids:D.st.voids, lens:D.st.lens, turn:me, hist:D.st.hist };
           // Only layouts that fit the bids (21 Nov 2026). When the search ran out, the rest used to be filled with layouts
           // that ignored the bids: three quarters of them on Matt Glassman's overbid 10-card hand, which priced a trump
           // opening at +$1.72 and the ace of hearts at +$1.33 when real deals give +$0.03 and -$0.69. Fitted only: +$0.23, -$0.48.
-          const strictWas=READ.strict; READ.strict=!!ASSESS.fitOnly;
+          const strictWas=READ.strict, exactWas=READ.exact; READ.strict=!!ASSESS.fitOnly; READ.exact=Math.max(READ.exact||0, ASSESS.exact||0);
           const tr=performance.now(); L=readLayouts(S, A.rng, K*4, K);
           // few layouts explain the play so far: draw up to four times as many to choose from, as far as about a second and a half allows
           if(L.ess<ASSESS.thin){ const f=Math.min(4, Math.floor(1500/Math.max(1,performance.now()-tr))); if(f>=2) L=readLayouts(S, A.rng, K*4*f, K); }
-          READ.strict=strictWas;
+          READ.strict=strictWas; READ.exact=exactWas;
         } else L=assessLayouts(A,D.st,K);
         cur={ single, groups, picks:L.picks, fit:L.fit, ess: L.ess==null ? K : Math.min(K,L.ess), k:0, vals:groups.map(()=>new Float32Array(K)), made:groups.map(()=>0) };
       }
-      const hands=cur.picks[cur.k].slice(); hands[0]=D.st.hand;
-      for(let g=0;g<cur.groups.length;g++){ cur.vals[g][cur.k]=playOut(A,D.st,hands,cur.groups[g][0],useNet); cur.made[g]+=playOut.made; }
+      const hands=cur.picks[cur.k].slice(); hands[me]=D.st.hand;
+      for(let g=0;g<cur.groups.length;g++){ cur.vals[g][cur.k]=playOut(A,D.st,hands,cur.groups[g][0],useNet,me); cur.made[g]+=playOut.made; }
       if(++cur.k===K){
         const mean=cur.vals.map(v=>{ let t=0; for(let k=0;k<K;k++) t+=v[k]; return t/K; });
         const gi=cur.groups.findIndex(g=>g.includes(D.card)); let bi=0;
@@ -4254,9 +4340,9 @@ function assessHand(r, onProgress, onDone){
   return ()=>{ dead=true; };
 }
 /* The report, as HTML. */
-function assessmentHtml(r){
+function assessmentHtml(r, a0){
   const money$=v=>(v<0?"\u2212":"+")+"$"+Math.abs(v).toFixed(2);
-  const a=r.assessment, t=c=>cardText(parseCard(c)), word={ ok:"fine", close:"too close to call", minor:"minor mistake", major:"major mistake", unpriced:"not priced" };
+  const a=a0||r.assessment, me=a.seat||0, who=me?r.players[me]:"You", t=c=>cardText(parseCard(c)), word={ ok:"fine", close:"too close to call", minor:"minor mistake", major:"major mistake", unpriced:"not priced" };
   const flagged=a.plays.filter(p=>p.verdict==="minor"||p.verdict==="major");
   const nMin=flagged.filter(p=>p.verdict==="minor").length, nMaj=flagged.length-nMin;
   const lost=flagged.reduce((x,p)=>x+p.cost,0);
@@ -4271,19 +4357,22 @@ function assessmentHtml(r){
   let h='<p class="verdict">'+bidLine+"Play: "+playLine+".</p>";
   const rows=a.plays.filter(p=>!p.same);
   if(r.tricks.length){
-    h+='<div class="scroll"><table><thead><tr><th>Trick</th><th>You played</th><th>Best</th><th class="num">Cost</th><th>Verdict</th><th class="num">Worth</th><th class="num">Makes</th><th class="num">As the cards lay</th><th>Every choice</th></tr></thead><tbody>';
+    h+='<div class="scroll"><table><thead><tr><th>Trick</th><th>'+who+' played</th><th>Best</th><th class="num">Cost</th><th>Verdict</th><th class="num">Worth</th><th class="num">Makes</th><th class="num">As the cards lay</th><th>Every choice</th></tr></thead><tbody>';
     r.tricks.forEach((k,ti)=>{
       const p=a.plays.find(x=>x.trick===ti), ly=a.lay && a.lay.find(x=>x.trick===ti), layCell='<td class="num">'+(ly ? money$(ly.worth) : "\u2013")+"</td>";
       if(!p || p.same){                       // no real choice on this trick
-        const c=k.plays.find(x=>x.seat===0).card;
-        h+='<tr style="opacity:.55"><td>'+(ti+1)+"</td><td>"+showCard(c,"small")+'</td><td>\u2013</td><td class="num">\u2013</td><td>'+(p ? (p.why==="set"?"as set up":p.why==="only"?"only card":"all equivalent") : k.plays.find(x=>x.seat===0).by==="set"?"as set up":"only card")
+        const c=k.plays.find(x=>x.seat===me).card;
+        h+='<tr style="opacity:.55"><td>'+(ti+1)+"</td><td>"+showCard(c,"small")+'</td><td>\u2013</td><td class="num">\u2013</td><td>'+(p ? (p.why==="set"?"as set up":p.why==="only"?"only card":"all equivalent") : k.plays.find(x=>x.seat===me).by==="set"?"as set up":"only card")
           +'</td><td class="num" style="white-space:nowrap">'+(p && p.worth!=null ? p.worth.toFixed(2)+' \u00b1'+p.pm.toFixed(2)+(p.rough?" rough":"") : "\u2013")+'</td><td class="num">'+(p && p.make!=null ? p.make+"%" : "\u2013")+"</td>"+layCell+"<td></td></tr>";
         return;
       }
       const mine=p.options.find(o=>o.cards.includes(p.played)), best=p.options[0];
       // the choice that makes the bid most often, named when it is not the choice worth most (it matters at Bust Out)
       const safe=p.options.reduce((x,o)=>o.make!=null && (x===null || o.make>x.make) ? o : x, null), safer = safe && best.make!=null && safe!==best && safe.make>=best.make+3;
-      h+="<tr><td>"+(p.trick+1)+"</td><td>"+showCard(p.played,"small")+"</td><td>"+(p.cost>0?showCard(p.best,"small"):"same")
+      // Level (23 Nov 2026): a play judged fine whose gap to the top card is inside the sampling noise is not shown another
+      // card as "best". Matt Glassman's ace-or-three hand: A♦ and 3♣ two cents apart read as "it wants the 3♣".
+      const level = p.cost>0 && p.verdict==="ok" && p.se!=null && p.cost<=2*p.se;
+      h+="<tr><td>"+(p.trick+1)+"</td><td>"+showCard(p.played,"small")+"</td><td>"+(level?"level":p.cost>0?showCard(p.best,"small"):"same")
         +'</td><td class="num">'+(p.cost>0?p.cost.toFixed(2):"0")+'</td><td>'+(p.verdict==="minor"||p.verdict==="major"?'<b class="mk '+p.verdict+'" style="margin:0">'+word[p.verdict]+"</b>":word[p.verdict])
         +'</td><td class="num" style="white-space:nowrap">'+mine.worth.toFixed(2)+(mine.pm!=null ? ' <span style="color:var(--dim)">\u00b1'+mine.pm.toFixed(2)+(p.rough?" rough":"")+"</span>" : "")+'</td><td class="num">'+(mine.make!=null ? mine.make+"%" : "\u2013")+"</td>"+layCell
         +'<td style="color:var(--dim)">'+p.options.map(o=>o.cards.map(t).join("=")+" "+o.worth.toFixed(2)+(o.make!=null ? " ("+o.make+"%"+(safer && o===safe ? ", safest" : "")+")" : "")).join(", ")+"</td></tr>";
@@ -4293,7 +4382,8 @@ function assessmentHtml(r){
   const money=a.unit==="money";
   const cur$=money?"$":"";
   h+='<details class="explain"><summary>Explain these columns</summary><div class="hint">'
-    +'<p style="margin:0 0 6px"><b>Cost</b> answers \u201cwas this the right card?\u201d. Every card on a trick is played out on the same '+a.samples+' imagined layouts of the hidden cards, so the gap between two cards is steady. Under '+cur$+ASSESS.minor+' is fine, up to '+(money?"$1":ASSESS.major+" point")+' minor, more than that major; \u201ctoo close to call\u201d means the gap is within the sampling noise.</p>'
+    +(me ? '<p style="margin:0 0 6px">This table is from '+who+'\u2019s seat: what '+who+' held and could see. Read \u201cyou\u201d below as '+who+'.</p>' : "")
+    +'<p style="margin:0 0 6px"><b>Cost</b> answers \u201cwas this the right card?\u201d. Every card on a trick is played out on the same '+a.samples+' imagined layouts of the hidden cards, so the gap between two cards is steady. Under '+cur$+ASSESS.minor+' is fine, up to '+(money?"$1":ASSESS.major+" point")+' minor, more than that major; \u201ctoo close to call\u201d means the gap is within the sampling noise. \u201cLevel\u201d under Best means your card and the top one are within that noise of each other, so neither is named.</p>'
     +'<p style="margin:0 0 6px"><b>Worth</b> answers \u201chow was I doing, on what I could know?\u201d: '+(money?"your average result for the hand in dollars at $1 a point (your points less the table\u2019s average)":"your average points for the hand")+' after that card, with every seat playing on as the '+a.by+' does. It is given at every trick, including the greyed ones where you had no real choice. Each trick draws its own layouts, so read the \u00b1 before comparing one trick with the next; \u201crough\u201d means few layouts explained the play so far. To compare Worth across tricks, set Precision to High or Very high and assess again.</p>'
     +(a.version>=7 ? '<p style="margin:0 0 6px"><b>Makes</b> is how often you make your own bid after that card, on the same layouts and the same play as Worth. Under \u201cEvery choice\u201d each card\u2019s figure follows its worth in brackets. Cost and the verdict go by money, where busting an opponent pays and a made bid is not everything; when making your bid matters more than the money on this hand (at Bust Out, where a bust sits you out of the next hand), compare these. \u201cSafest\u201d marks a card that makes at least 3 points more often than the one worth most.</p>' : "")
     +(a.lay ? '<p style="margin:0 0 6px"><b>As the cards lay</b> answers \u201cwhat actually decided the hand?\u201d: your result if, after the card you played, every seat played on as the '+a.by+' does with the cards really dealt. It uses the hidden cards, so it has no sampling noise, it moves only at a trick where a play changed the outcome, and it ends at your actual result. A mistake that left it unchanged cost nothing this time; a correct play after which it is still poor could not have saved the hand.</p>' : "")
@@ -4336,6 +4426,103 @@ function mountAssessment(r, opts){
   };
   if(opts.assess) run();
   else { el.innerHTML='<button class="btn quiet" id="rvAssessGo">Assess my play</button>'; $("rvAssessGo").onclick=run; }
+}
+
+/* ----- every player's play (25 Nov 2026, Matt Glassman) -----
+   The ordinary report judges your seat only, and leaves alone any card entered in a deal set-up. For a whole hand
+   typed in from a book that judges almost nothing. This reviews every seat in turn, each from what that seat held
+   and could see when it acted, cards from a set-up included, and judges every bid afresh on 600 simulated deals.
+   Kept on the saved hand as r.review = { version, prec, seats:[one assessment per seat] }. */
+const REVIEW_V=1, REVIEW_LINE=0.5;      // the summary lists bids and plays that cost this many dollars or more
+function reviewBid(r, seat){
+  const Pn=r.players.length, n=r.cards, trump=r.trump?"SHDC".indexOf(r.trump):-1, turned=r.turned?parseCard(r.turned):-1;
+  const pos=r.bids.findIndex(b=>b.seat===seat); if(pos<0) return null;
+  const mine=r.bids[pos].bid, prior=r.bids.slice(0,pos).map(b=>b.bid), hand=r.hands[seat].map(parseCard).sort((a,b)=>a-b), claimed=prior.reduce((a,b)=>a+b,0);
+  KNOWN = turned>=0 ? [turned] : [];
+  const est=muFor(hand,trump,n,Pn,pos), adj=Math.max(0,Math.min(n,est*auctionFactor(n,Pn,claimed,Pn-pos)));
+  const formula={ bid:bidAt(adj,n,pos===Pn-1?n-claimed:-1), est:+est.toFixed(2), adj:+adj.toFixed(2) };
+  let h=0; for(const ch of (r.id+r.savedAt+"/bid"+seat)) h=(Math.imul(h,31)+ch.charCodeAt(0))>>>0;
+  const sim=simulateBid(hand,trump,turned,n,Pn,pos,prior,formula,h||1,{ also:[mine], cmp:mine, samples:600, maxDraws:20000 });
+  if(!sim.table) return { bid:mine, best:sim.bid!=null?sim.bid:formula.bid, verdict:"unpriced" };
+  const row=sim.table.find(x=>x.bid===mine), best=sim.table.reduce((a,x)=>x.edge>a.edge?x:a, sim.table[0]);
+  if(!row) return { bid:mine, best:best.bid, verdict:"unpriced" };
+  const cost=Math.max(0, sim.cmp ? sim.cmp.cost : best.edge-row.edge), se=sim.cmp ? sim.cmp.se : 0.3;
+  return { bid:mine, best:best.bid, cost:+cost.toFixed(2), se, verdict:verdictOf(cost,se) };
+}
+/* onProgress(seat, fraction of that seat done); onDone(review). Returns a function that cancels it. */
+function reviewAll(r, prec, onProgress, onDone){
+  const Pn=r.players.length, seats=[]; let s=0, inner=null, dead=false;
+  const next=()=>{
+    if(dead) return;
+    if(s>=Pn) return onDone({ version:REVIEW_V, prec:prec||READ.prec, seats });
+    onProgress(s,0);
+    setTimeout(()=>{
+      if(dead) return;
+      const bid=(s===0 && assessBid(r,0)) || reviewBid(r,s);     // your own bid keeps the verdict your report already gave it
+      ASSESS.prec=prec||null;                                // read once, as each seat's assessment starts
+      inner=assessHand(r, (d,t)=>onProgress(s, t?d/t:1), a=>{ a.seat=s; seats.push(a); s++; next(); }, { seat:s, judgeSet:true, bid });
+      ASSESS.prec=null;
+    },0);
+  };
+  next();
+  return ()=>{ dead=true; if(inner) inner(); };
+}
+function reviewSummaryHtml(r, rv){
+  const nm=r.players, word={ minor:"minor mistake", major:"major mistake" }, flag=v=>v==="minor"||v==="major", items=[];
+  let h='<div class="scroll"><table><thead><tr><th>Player</th><th>Bid</th><th>Play</th><th class="num">Given up</th></tr></thead><tbody>';
+  rv.seats.forEach((a,s)=>{
+    const bad=a.plays.filter(p=>!p.same && flag(p.verdict)), nMaj=bad.filter(p=>p.verdict==="major").length, nMin=bad.length-nMaj, lost=bad.reduce((x,p)=>x+p.cost,0)+(a.bid && flag(a.bid.verdict) ? a.bid.cost : 0);
+    const b=a.bid, bidCell = !b ? "–" : b.verdict==="ok" ? b.bid+", fine" : b.verdict==="close" ? b.bid+", too close to call" : b.verdict==="unpriced" ? b.bid+", not priced" : b.bid+', <b class="mk '+b.verdict+'" style="margin:0;cursor:auto">'+word[b.verdict]+"</b> ("+b.best+" better)";
+    const playCell = !a.plays.some(p=>!p.same) ? "nothing to choose" : !bad.length ? "no mistakes" : [nMaj?'<b class="mk major" style="margin:0;cursor:auto">'+nMaj+" major</b>":"", nMin?'<b class="mk minor" style="margin:0;cursor:auto">'+nMin+" minor</b>":""].filter(Boolean).join(", ");
+    h+="<tr><td>"+nm[s]+"</td><td>"+bidCell+"</td><td>"+playCell+'</td><td class="num">'+(lost>0?"$"+lost.toFixed(2):"–")+"</td></tr>";
+    if(b && flag(b.verdict) && b.cost>=REVIEW_LINE) items.push({ ord:-1+r.bids.findIndex(x=>x.seat===s)/100, when:"Bidding", who:nm[s], did:"bid "+b.bid, best:"bid "+b.best, cost:b.cost, verdict:b.verdict });
+    for(const p of bad) if(p.cost>=REVIEW_LINE){ const k=r.tricks[p.trick];
+      items.push({ ord:p.trick+k.plays.findIndex(x=>x.seat===s)/100, when:"Trick "+(p.trick+1), who:nm[s], did:showCard(p.played,"small"), best:showCard(p.best,"small"), cost:p.cost, verdict:p.verdict }); }
+  });
+  h+="</tbody></table></div>";
+  items.sort((a,b)=>a.ord-b.ord);
+  if(!items.length) h+='<p class="hint" style="margin:8px 0 0">No bid or play in this hand cost $'+REVIEW_LINE.toFixed(2)+" or more.</p>";
+  else { h+='<p style="margin:10px 0 4px">Bids and plays that cost $'+REVIEW_LINE.toFixed(2)+' or more, in order:</p><div class="scroll"><table id="rvAllList"><thead><tr><th>When</th><th>Player</th><th>Did</th><th>Better</th><th class="num">Cost</th><th>Verdict</th></tr></thead><tbody>'
+    +items.map(x=>"<tr><td>"+x.when+"</td><td>"+x.who+"</td><td>"+x.did+"</td><td>"+x.best+'</td><td class="num">'+x.cost.toFixed(2)+'</td><td><b class="mk '+x.verdict+'" style="margin:0">'+word[x.verdict]+"</b></td></tr>").join("")+"</tbody></table></div>"; }
+  return h;
+}
+let reviewCancel=null, reviewKey=null, reviewAt="";
+function mountReview(r, opts){
+  const el=$("rvAll"); if(!el) return; opts=opts||{};
+  const key=r.id+r.savedAt, nm=r.players, sameRec=el.dataset.rec===key; el.dataset.rec=key;
+  if(reviewCancel && reviewKey!==key){ reviewCancel(); reviewCancel=null; }           // another hand is on screen now
+  const precSel=(id,cur)=>'<select id="'+id+'">'+[[1,"Normal"],[4,"High: about 4× slower"],[10,"Very high: 10× slower, best for study"]].map(o=>'<option value="'+o[0]+'"'+(cur===o[0]?" selected":"")+">"+o[1]+"</option>").join("")+"</select>";
+  const progress=()=>{
+    el.innerHTML='<p class="hint" style="margin:0">Reviewing <span id="rvAllWho">'+reviewAt+'</span>… <button class="btn quiet" id="rvAllStop" style="margin-left:8px">Stop</button></p><div class="bar"><i id="rvAllBar"></i></div>';
+    $("rvAllStop").onclick=()=>{ if(reviewCancel){ reviewCancel(); reviewCancel=null; } mountReview(r,{}); };
+  };
+  const run=prec=>{
+    if(reviewCancel) reviewCancel();
+    reviewKey=key; reviewAt=nm[0]; progress();
+    reviewCancel=reviewAll(r, prec, (s,f)=>{
+        reviewAt=nm[s]+" ("+(s+1)+" of "+nm.length+")";
+        const b=$("rvAllBar"); if(b && $("rvAll").dataset.rec===key){ b.style.width=(100*(s+f)/nm.length).toFixed(0)+"%"; $("rvAllWho").textContent=reviewAt; }
+      }, rv=>{
+        reviewCancel=null; r.review=rv; updateHand(r);
+        if($("rvAll") && $("rvAll").dataset.rec===key) mountReview(r,{});
+      });
+  };
+  if(reviewCancel && reviewKey===key) return progress();                              // the page was redrawn while a review runs
+  const rv = r.review && r.review.version===REVIEW_V && r.review.seats.length===nm.length && r.review.seats.every(a=>a.version===8) ? r.review : null;
+  if(!rv){
+    el.innerHTML='<p class="hint" style="margin:0 0 8px">Every seat’s bid and plays, each judged from what that seat held and could see, including cards entered in a deal set-up. It takes about as many times longer than your own report as there are players.</p>'
+      +'<p style="margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn quiet" id="rvAllGo">Review every player</button>'+precSel("rvAllPrec", READ.prec)+"</p>";
+    $("rvAllGo").onclick=()=>run(+$("rvAllPrec").value);
+    if(opts.start) run(READ.prec);
+    return;
+  }
+  const sel=Math.min(nm.length-1, opts.seat!=null ? opts.seat : sameRec && el.dataset.seat ? +el.dataset.seat : 0); el.dataset.seat=sel;
+  el.innerHTML=reviewSummaryHtml(r,rv)
+    +'<div class="toolbar" style="margin:12px 0 8px">'+nm.map((x,i)=>'<button class="btn'+(i===sel?"":" quiet")+'" data-rvseat="'+i+'">'+x+"</button>").join("")+"</div>"
+    +'<div id="rvAllSeat">'+assessmentHtml(r, rv.seats[sel])+"</div>"
+    +'<p class="hint" style="margin:10px 0 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label for="rvAllPrec">Precision of this review</label>'+precSel("rvAllPrec", rv.prec||1)+'<button class="btn quiet" id="rvAllAgain">Review again</button></p>';
+  for(const b of el.querySelectorAll("[data-rvseat]")) b.onclick=()=>mountReview(r,{ seat:+b.dataset.rvseat });
+  $("rvAllAgain").onclick=()=>run(+$("rvAllPrec").value);
 }
 
 /* ----- saved hands ----- */
@@ -4416,7 +4603,7 @@ function handText(r){
 const dollars = v => (v<0 ? "\u2212$" : "+$")+(Math.abs(v)%1 ? Math.abs(v).toFixed(2) : Math.abs(v).toFixed(0));
 /* Collapsible sections of the review. Which ones are open is remembered in
    this browser, so a section you open stays open for the next hand. */
-const SEC_KEY="ohhell-play-sections-v1", SEC_DEFAULT={ assess:true, hands:false, play:false, bid:false, history:false };
+const SEC_KEY="ohhell-play-sections-v1", SEC_DEFAULT={ assess:true, all:false, hands:false, play:false, bid:false, history:false };
 function secState(){ try{ return Object.assign({}, SEC_DEFAULT, JSON.parse(localStorage.getItem(SEC_KEY)||"{}")); }catch(e){ return Object.assign({}, SEC_DEFAULT); } }
 const sec = (key, title, body) => '<details class="sec" data-sec="'+key+'"'+(secState()[key]?" open":"")+"><summary>"+title+'</summary><div class="secbody">'+body+"</div></details>";
 function wireSections(root){
@@ -4528,6 +4715,7 @@ function showReview(r, opts){
       +'<button type="button" id="rvRedeal">Same hand, new opponents<small>Your cards and the trump stay; the other hands are dealt afresh</small></button>'
       +'<hr><label class="mrow">From the seat of <select id="rvWatchSeat">'+nm.map((x,i)=>'<option value="'+i+'">'+x+"</option>").join("")+"</select></label>"
       +'<button type="button" id="rvWatchGo">Watch the hand<small>Step through it seeing only what that seat could see</small></button>'
+      +'<button type="button" id="rvAllMenu">Review every player<small>Each seat\u2019s bid and plays, judged from what that seat could see</small></button>'
       +'<button type="button" id="rvCalc">Open in bid calculator<small>That seat\u2019s cards and the bids ahead of it, in a new tab</small></button>'
     +"</div></details>"
     +'<details class="menu" id="rvFile"><summary class="btn quiet">Save or share</summary><div class="menubody">'
@@ -4575,7 +4763,7 @@ function showReview(r, opts){
   h+="</tbody></table></div>";
   h+='<p class="hint" style="margin:6px 0 0">The arrow marks the lead; the outlined card won. Hover over any card to see how it was chosen.</p><details class="explain"><summary>Explain the hover figures</summary><p class="hint"> A bot playing with card reading shows the average result of each choice in dollars. Otherwise you see how the network ranked the legal cards at that point (higher is preferred; only the gaps matter, and a gap of 4 is roughly one point for the hand). Equivalent cards, such as a king and queen held together, share one figure. On your own cards, \u2260 marks a play where the network would have chosen differently, and ? or ?? a minor or major mistake by the assessment below.</p></details>';
   const secPlay=h;
-  h=top+sec("assess","Your play, assessed",'<div id="rvAssess"></div>')+sec("hands","Hands as dealt",secHands)+sec("play","Play",secPlay)+sec("bid","Bidding",secBid);
+  h=top+sec("assess","Your play, assessed",'<div id="rvAssess"></div>')+sec("all","Every player\u2019s play",'<div id="rvAll"></div>')+sec("hands","Hands as dealt",secHands)+sec("play","Play",secPlay)+sec("bid","Bidding",secBid);
   el.innerHTML=h; wireSections(el);
   $("rvSave").onclick=()=>download("ohhell-hand-"+stamp(r.savedAt)+"-"+r.cards+"cards.json", JSON.stringify(r,null,1));
   $("rvDiag").onclick=()=>download("oh-hell-hand-"+stamp(r.savedAt)+"-"+r.cards+"cards.json", JSON.stringify(diagramHand(r),null,2));
@@ -4596,6 +4784,8 @@ function showReview(r, opts){
   if(opts.final) $("rvNew").onclick=()=>{ el.hidden=true; $("setup").hidden=false; };
   if(opts.close) $("rvClose").onclick=()=>{ el.hidden=true; };
   mountAssessment(r, opts);
+  mountReview(r, {});
+  $("rvAllMenu").onclick=()=>{ $("rvStudy").open=false; const d=el.querySelector('details.sec[data-sec="all"]'); d.open=true; d.scrollIntoView({block:"start"}); mountReview(r,{ start:true }); };
   if(!opts.keepScroll) el.scrollIntoView({block:"start"});
 }
 /* Look at a saved hand. If a game is going on it waits: a hand in progress is
@@ -4990,7 +5180,7 @@ $("onlyMarked").onchange=renderHistory;
 cuBuild(); dsBuild(); syncSetupHint(); renderHistory();
 
 /* hooks for automated checks */
-window.__ohhell={ READ, bustStudy, readArena, readArena2, readChoose, DS, dsSpec, dsLoad, calcLink, buildDeal, cuSpec, hint:()=>cardText(netChoose(observe(H,0)).card), assessHand, assessSetup, netChoose, rulesChoose, botBid, observe, handText, diagramHand, loadHands, bidWhy };
+window.__ohhell={ READ, assessmentHtml, reviewAll, reviewBid, bustStudy, readArena, readArena2, readChoose, DS, dsSpec, dsLoad, calcLink, buildDeal, cuSpec, hint:()=>cardText(netChoose(observe(H,0)).card), assessHand, assessSetup, netChoose, rulesChoose, botBid, observe, handText, diagramHand, loadHands, bidWhy };
 })();
 </script>
 </body>
