@@ -14,6 +14,7 @@ Interactive analysis tools, each one a single self-contained HTML file.
 | Playlist Analytics | [`playlists.html`](https://agniel.github.io/vibecode/playlists.html) | Spotify playlist dashboard with a play-through timeline, artist and track-length breakdowns, and mix-flow checks. Takes an Exportify CSV or a Spotify sign-in. |
 | Oh Hell · Play the Bots | [`ohhell-play.html`](https://agniel.github.io/vibecode/ohhell-play.html) | Full games against 3–5 bots, with hand review and per-card mistake reports. By Matt Glassman, built on the calculator's engine. |
 | Oh Hell · Scoring | [Home games](https://oh-hell-family.pages.dev/) · [Vienna Oh Hell Club](https://oh-hell-bcy.pages.dev/) (password) | Matt Glassman's scorekeepers for live games, hosted on Cloudflare Pages. The landing page links to them; they aren't part of this repo. |
+| My 2026 · On the Globe | [`timeline-2026.mp4`](https://agniel.github.io/vibecode/timeline-2026.mp4) | A 30-second video of a year's flights and drives on a 3D Earth. |
 
 `index.html` is the landing page that links them all.
 
